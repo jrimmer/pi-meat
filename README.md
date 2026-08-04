@@ -22,7 +22,15 @@ read. This extension wires meat into your pi sessions:
 ## Install
 
 ```bash
-git clone <this-repo> ~/work/pi-meat          # or wherever
+pi install npm:@jrimmer/pi-meat
+# or from source:
+pi install git:github.com/jrimmer/pi-meat
+```
+
+Or clone and link it manually:
+
+```bash
+git clone https://github.com/jrimmer/pi-meat ~/work/pi-meat
 ln -s ~/work/pi-meat ~/.pi/agent/extensions/pi-meat
 ```
 

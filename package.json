@@ -1,5 +1,5 @@
 {
-  "name": "pi-meat",
+  "name": "@jrimmer/pi-meat",
   "version": "0.1.0",
   "description": "meat.dev integration for pi — installs the meat CLI into your PATH, pre-processes every new git commit in the background, and adds a meat Diffs view toggle (alt+m)",
   "license": "MIT",
