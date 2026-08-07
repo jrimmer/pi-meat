@@ -159,11 +159,21 @@ check(
 		commit?.status === "done" ||
 		commit?.status === "error",
 );
-// Without an API key meat fails with a credential error → status should be "error"
-check(
-	"meat failure captured (no API key)",
-	commit?.status === "error" && typeof commit.result?.error === "string",
-);
+// With the login-shell credential sourcing, meat should succeed when the
+// user's shell profile exports credentials (OPENAI_API_KEY etc.). It only
+// fails when no credentials are configured anywhere.
+if (commit?.status === "done") {
+	check(
+		"meat produced a summary",
+		typeof commit.result?.summary === "string" &&
+			commit.result.summary.length > 0,
+	);
+} else {
+	check(
+		"meat failure captured (no credentials configured)",
+		commit?.status === "error" && typeof commit.result?.error === "string",
+	);
+}
 
 const failed = checks.filter(([, ok]) => !ok);
 console.log(

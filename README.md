@@ -40,6 +40,14 @@ Then `/reload` in pi (or restart). The extension is auto-discovered from
 > Requirements: a [Go toolchain](https://go.dev/dl/) (to install meat) and an
 > LLM API key for meat itself — `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` (or an
 > exe.dev VM with an attached `llm` integration).
+>
+> **Credential sourcing:** meat is spawned through your login shell
+> (`zsh -lic` on macOS, `$SHELL` elsewhere), so credentials exported in
+> `~/.zshrc` / `~/.zprofile` / `~/.bashrc` are picked up on every run — even
+> when pi itself started before those exports existed. No pi restart needed
+> after editing your shell profile. (If pi's own environment already carries
+> an `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`, the extension spawns meat
+> directly and uses that.)
 
 ## Usage
 

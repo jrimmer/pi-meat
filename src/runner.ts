@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import type { MeatResult } from "./state";
 
 export interface RunMeatOptions {
@@ -16,21 +17,83 @@ export interface RunMeatOptions {
 const DEFAULT_TIMEOUT_MS = 15 * 60 * 1000;
 
 /**
- * Run `meat -json <revision>` and resolve to a structured result.
+ * Does the current pi process already carry LLM credentials in its env?
+ * If not, meat spawned directly would fail with "no OpenAI credentials".
+ * This happens when pi started before the credentials were exported (e.g.
+ * added to ~/.zshrc after pi launched) — the login shell re-sources them.
+ */
+function piEnvHasCredentials(): boolean {
+	return Boolean(
+		process.env.OPENAI_API_KEY || process.env.ANTHROPIC_API_KEY,
+	);
+}
+
+/**
+ * Login shell to re-source the user's shell profile exports through.
+ *
+ * The LLM credentials are exported in ~/.zshrc, so prefer zsh on macOS
+ * (always present) over whatever $SHELL points at; on other POSIX shells
+ * fall back to $SHELL so bash ~/.bashrc exports still work.
+ */
+function loginShell(): string | undefined {
+	if (process.platform === "win32") return undefined;
+	if (process.platform === "darwin" && existsSync("/bin/zsh")) {
+		return "/bin/zsh";
+	}
+	return process.env.SHELL || undefined;
+}
+
+/**
+ * Spawn `meat -json <rev>` (via the login shell when needed) and resolve to
+ * a structured result.
+ *
+ * When pi's own env has no OpenAI/Anthropic key (e.g. pi predates the
+ * ~/.zshrc exports), the child is launched through `zsh -lic` so the login
+ * shell sources ~/.zshrc / ~/.zprofile and meat inherits the credentials
+ * on every run — no pi restart required. `exec "$0" "$@"` replaces the
+ * shell with meat itself, preserving pid/stdio/kill semantics.
  *
  * The child is spawned detached (own process group) so it survives pi
  * exiting; meat writes its own ~/.meat cache before printing, so a run
  * interrupted by a pi restart is cheaply recoverable on the next session.
  */
-export function runMeat(opts: RunMeatOptions): Promise<MeatResult> {
-	return new Promise((resolve) => {
-		const args = ["-json"];
-		if (opts.noCache) args.push("-no-cache");
-		if (opts.revision) args.push(opts.revision);
+export async function runMeat(opts: RunMeatOptions): Promise<MeatResult> {
+	const args = ["-json"];
+	if (opts.noCache) args.push("-no-cache");
+	if (opts.revision) args.push(opts.revision);
 
+	// When pi's env has no credentials, re-source them via the login shell.
+	if (!piEnvHasCredentials()) {
+		const shell = loginShell();
+		if (shell) {
+			const viaShell = await spawnCollect(
+				shell,
+				["-lic", 'exec "$0" "$@"', opts.bin, ...args],
+				opts,
+			);
+			if (!viaShell.spawnFailed) return viaShell; // success or meat-level error
+			// Shell itself could not spawn (ENOENT) — fall through to a direct
+			// spawn so the real error surfaces instead of a confusing one.
+		}
+	}
+	return spawnCollect(opts.bin, args, opts);
+}
+
+interface SpawnOutcome extends MeatResult {
+	/** True when the binary could not be spawned at all (ENOENT etc.). */
+	spawnFailed: boolean;
+}
+
+/** Spawn one command and collect its output into a MeatResult. */
+function spawnCollect(
+	bin: string,
+	args: string[],
+	opts: RunMeatOptions,
+): Promise<SpawnOutcome> {
+	return new Promise((resolve) => {
 		let child: ReturnType<typeof spawn>;
 		try {
-			child = spawn(opts.bin, args, {
+			child = spawn(bin, args, {
 				cwd: opts.cwd,
 				env: process.env,
 				stdio: ["ignore", "pipe", "pipe"],
@@ -38,7 +101,7 @@ export function runMeat(opts: RunMeatOptions): Promise<MeatResult> {
 			});
 			child.unref();
 		} catch (err) {
-			resolve({ error: friendlySpawnError(opts.bin, err) });
+			resolve({ spawnFailed: true, error: friendlySpawnError(bin, err) });
 			return;
 		}
 
@@ -59,7 +122,7 @@ export function runMeat(opts: RunMeatOptions): Promise<MeatResult> {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
-			resolve({ error: friendlySpawnError(opts.bin, err) });
+			resolve({ spawnFailed: true, error: friendlySpawnError(bin, err) });
 		});
 		child.on("close", (code) => {
 			if (settled) return;
@@ -75,6 +138,7 @@ export function runMeat(opts: RunMeatOptions): Promise<MeatResult> {
 						elision?: string;
 					};
 					resolve({
+						spawnFailed: false,
 						summary: json.summary ?? "",
 						smartDiff: json.smart_diff ?? "",
 						inputTokens: json.input_tokens,
@@ -84,11 +148,13 @@ export function runMeat(opts: RunMeatOptions): Promise<MeatResult> {
 					});
 				} catch {
 					resolve({
+						spawnFailed: false,
 						error: `unexpected output from meat:\n${stdout.slice(0, 1000) || "(empty)"}`,
 					});
 				}
 			} else {
 				resolve({
+					spawnFailed: false,
 					error: (stderr.trim() || `meat exited with code ${code}`).slice(
 						0,
 						2000,
